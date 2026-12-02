@@ -246,7 +246,7 @@ input[type="range"]:focus-visible{
    on --panel-2 at 7.1:1. --accent-strong is unchanged: its job is contrast
    with white text (4.56:1), which does not depend on the page behind it. */
 @media (prefers-color-scheme: dark){
-  :root{
+  :root:not([data-theme="light"]){
     --bg:#0b1220;
     --panel:#121a2a;
     --panel-2:#1b2537;
@@ -265,9 +265,41 @@ input[type="range"]:focus-visible{
   }
   /* The light build leans on large soft shadows for depth; on a dark surface
      they read as grime, so they go and the borders carry the separation. */
-  .panel, .card, .summary .stat, .back-to-top, .header-icon{
+  :root:not([data-theme="light"]) .panel,
+  :root:not([data-theme="light"]) .card,
+  :root:not([data-theme="light"]) .summary .stat,
+  :root:not([data-theme="light"]) .back-to-top,
+  :root:not([data-theme="light"]) .header-icon{
     box-shadow:none;
   }
+}
+
+/* The same palette when the page has been switched to dark by hand, whatever
+   the system says. Duplicated rather than shared because the block above has
+   to stay inside its media query. */
+:root[data-theme="dark"]{
+  --bg:#0b1220;
+  --panel:#121a2a;
+  --panel-2:#1b2537;
+  --border:#263146;
+  --border-strong:#3a4762;
+  --text:#e6edf7;
+  --text-dim:#a3b2c8;
+  --good:#34d399;
+  --bad:#fca5a5;
+  --bad-bg:#2a1416;
+  --bad-border:#5b2326;
+  --bad-bg-hover:#3a1b1e;
+  --drag-bg:#10293a;
+  --checker:#232c3d;
+  --thumb-ring:#121a2a;
+}
+:root[data-theme="dark"] .panel,
+:root[data-theme="dark"] .card,
+:root[data-theme="dark"] .summary .stat,
+:root[data-theme="dark"] .back-to-top,
+:root[data-theme="dark"] .header-icon{
+  box-shadow:none;
 }
 
 /* --- Reduced motion (S2-5) ---------------------------------------------
@@ -330,7 +362,7 @@ input[type="range"]:focus-visible{
   background:var(--drag-bg);
 }
 .chip[aria-pressed="true"]::before{content:"\2713 ";}
-.chip-sep{width:1px;height:24px;background:var(--border-strong);margin:0 4px;}
+.chip-sep{width:1px;height:24px;background:var(--border-strong);margin:0 8px;}
 
 /* --- Per-format output rows on a card ---------------------------------- */
 .outputs{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:4px;}
@@ -347,3 +379,26 @@ input[type="range"]:focus-visible{
   margin-top:10px;text-align:center;
 }
 .breakdown b{color:var(--text);font-weight:650;}
+
+/* --- Theme toggle ------------------------------------------------------- */
+.theme-toggle{
+  margin-left:auto;flex-shrink:0;
+  width:44px;height:44px;
+  display:grid;place-items:center;
+  border:1px solid var(--border-strong);border-radius:10px;
+  background:var(--panel);color:var(--text-dim);
+  cursor:pointer;
+  transition:color .15s, background .15s, border-color .15s;
+}
+.theme-toggle:hover{color:var(--text);background:var(--panel-2);}
+/* Show the theme you would switch TO, which is the one you are not in. */
+.theme-toggle .icon-sun{display:none;}
+.theme-toggle .icon-moon{display:block;}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]) .theme-toggle .icon-sun{display:block;}
+  :root:not([data-theme="light"]) .theme-toggle .icon-moon{display:none;}
+}
+:root[data-theme="dark"] .theme-toggle .icon-sun{display:block;}
+:root[data-theme="dark"] .theme-toggle .icon-moon{display:none;}
+:root[data-theme="light"] .theme-toggle .icon-sun{display:none;}
+:root[data-theme="light"] .theme-toggle .icon-moon{display:block;}

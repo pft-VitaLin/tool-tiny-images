@@ -694,6 +694,33 @@ function updateBackToTop() {
   backToTop.classList.toggle('visible', window.scrollY > 400);
 }
 window.addEventListener('scroll', updateBackToTop, { passive: true });
+// --- Theme toggle ---------------------------------------------------------
+// The head script has already applied a remembered choice; this only handles
+// switching. With nothing remembered the page follows the system, so the first
+// press flips away from whatever the system currently shows.
+const themeToggle = document.getElementById('themeToggle');
+const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+
+function currentTheme() {
+  return document.documentElement.dataset.theme || (systemDark.matches ? 'dark' : 'light');
+}
+
+themeToggle.addEventListener('click', () => {
+  const next = currentTheme() === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  themeToggle.setAttribute('aria-label', next === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+  try { localStorage.setItem('theme', next); } catch {}
+});
+
+// Follow the system while the viewer has not chosen for themselves.
+systemDark.addEventListener('change', () => {
+  if (!document.documentElement.dataset.theme) {
+    themeToggle.setAttribute('aria-label', systemDark.matches ? 'Switch to light theme' : 'Switch to dark theme');
+  }
+});
+
+themeToggle.setAttribute('aria-label', currentTheme() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 backToTop.addEventListener('click', () => window.scrollTo({
   top: 0,
