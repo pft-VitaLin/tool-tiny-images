@@ -667,14 +667,31 @@ downloadAllBtn.addEventListener('click', async () => {
 
   const zip = new JSZip();
   const formatsUsed = new Set(done.flatMap(i => [...i.outputs.keys()]));
+  // Folders are for tidiness, not for avoiding collisions — the formats carry
+  // different extensions, so they never overwrite one another. One image's few
+  // files are easier to use loose, so they only appear once there are several
+  // images AND several formats.
+  const useFolders = formatsUsed.size > 1 && done.length > 1;
+
+  // Two sources CAN collide: a.jpg and a.png both become a.webp. Folders do
+  // not help there, since both land in the same one.
+  const taken = new Set();
+  const uniquePath = (path) => {
+    if (!taken.has(path)) { taken.add(path); return path; }
+    const dot = path.lastIndexOf('.');
+    const [base, ext] = dot === -1 ? [path, ''] : [path.slice(0, dot), path.slice(dot)];
+    let n = 2;
+    while (taken.has(`${base} (${n})${ext}`)) n++;
+    const unique = `${base} (${n})${ext}`;
+    taken.add(unique);
+    return unique;
+  };
+
   done.forEach(item => {
     for (const [format, out] of item.outputs) {
-      // One folder per format once there is more than one, so same-named
-      // files from different formats do not land on top of each other.
-      const path = formatsUsed.size > 1
-        ? `${FORMATS[format].ext}/${outputName(item, format)}`
-        : outputName(item, format);
-      zip.file(path, out.blob);
+      const name = outputName(item, format);
+      const path = useFolders ? `${FORMATS[format].ext}/${name}` : name;
+      zip.file(uniquePath(path), out.blob);
     }
   });
   const content = await zip.generateAsync({ type: 'blob' });
