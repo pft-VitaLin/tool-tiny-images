@@ -8,6 +8,6 @@ export default defineConfig({
   base: '/tool-tiny-images/',
   plugins: [wasm()],
   optimizeDeps: {
-    exclude: ['@jsquash/jpeg', '@jsquash/oxipng', 'imagequant']
+    exclude: ['@jsquash/jpeg', '@jsquash/oxipng', '@jsquash/webp', 'imagequant']
   }
 });

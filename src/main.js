@@ -28,6 +28,60 @@ let idSeq = 0;
 // still going — otherwise it re-enables Compress mid-batch.
 let isCompressing = false;
 
+const FORMATS = {
+  jpeg: { label: 'JPEG', ext: 'jpg', mime: 'image/jpeg' },
+  png:  { label: 'PNG',  ext: 'png', mime: 'image/png' },
+  webp: { label: 'WebP', ext: 'webp', mime: 'image/webp' },
+};
+const convertToggle = document.getElementById('convertToggle');
+const formatsEl = document.getElementById('formats');
+const convertHint = document.getElementById('convertHint');
+const selectedFormats = new Set();
+
+// With conversion off the output keeps the source's format, which is what the
+// tool did before this existed.
+function targetFormats(item) {
+  if (!convertToggle.checked || selectedFormats.size === 0) {
+    return [item.file.type === 'image/jpeg' ? 'jpeg' : 'png'];
+  }
+  return Object.keys(FORMATS).filter(f => selectedFormats.has(f));
+}
+
+// What a finished item was produced from: redo it when either the quality or
+// the set of formats no longer matches.
+function workKey(item) {
+  return `${parseInt(qualitySlider.value, 10)}|${targetFormats(item).join(',')}`;
+}
+
+function syncFormatUi() {
+  const on = convertToggle.checked;
+  formatsEl.hidden = !on;
+  convertHint.hidden = !on;
+  formatsEl.querySelectorAll('.chip[data-format]').forEach(chip => {
+    chip.setAttribute('aria-pressed', String(selectedFormats.has(chip.dataset.format)));
+  });
+  const all = Object.keys(FORMATS).every(f => selectedFormats.has(f));
+  document.getElementById('selectAllFormats').textContent = all ? 'Clear all' : 'Select all';
+  updateButtons();
+}
+
+convertToggle.addEventListener('change', syncFormatUi);
+formatsEl.addEventListener('click', (e) => {
+  const chip = e.target.closest('.chip[data-format]');
+  if (chip) {
+    const f = chip.dataset.format;
+    selectedFormats.has(f) ? selectedFormats.delete(f) : selectedFormats.add(f);
+    syncFormatUi();
+    return;
+  }
+  if (e.target.closest('#selectAllFormats')) {
+    const all = Object.keys(FORMATS).every(f => selectedFormats.has(f));
+    selectedFormats.clear();
+    if (!all) Object.keys(FORMATS).forEach(f => selectedFormats.add(f));
+    syncFormatUi();
+  }
+});
+
 function fmtBytes(n) {
   if (n < 1024) return n + ' B';
   if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
@@ -64,6 +118,7 @@ qualitySlider.addEventListener('input', () => {
   updateButtons();
 });
 updateSliderFill();
+syncFormatUi();
 
 dropzone.addEventListener('click', () => fileInput.click());
 // The dropzone is a div with role="button", so it has to handle activation
@@ -181,9 +236,11 @@ function addItem(file, restore) {
   const url = URL.createObjectURL(file);
   const item = {
     id, file, originalUrl: url, originalSize: file.size,
-    status: 'pending', compressedBlob: null, compressedSize: 0,
-    // Which slider value produced compressedBlob; null until compressed.
-    compressedQuality: null,
+    status: 'pending',
+    // format -> { blob, size }. Empty until compressed.
+    outputs: new Map(),
+    // The quality + format set these outputs came from; null until compressed.
+    producedKey: null,
     ...(restore || {})
   };
   item.id = id;
@@ -201,10 +258,10 @@ function addItem(file, restore) {
         <span>Original ${fmtBytes(file.size)}</span>
         <span class="result"></span>
       </div>
+      <ul class="outputs"></ul>
     </div>
     <span class="status">Pending</span>
     <div class="row-actions">
-      <button class="icon-btn dl" title="Download" disabled>⬇</button>
       <button class="icon-btn rm" title="Remove">✕</button>
     </div>
   `;
@@ -212,7 +269,6 @@ function addItem(file, restore) {
   item.cardEl = card;
 
   card.querySelector('.rm').addEventListener('click', () => removeItem(id));
-  card.querySelector('.dl').addEventListener('click', () => downloadItem(id));
 
   if (item.status === 'done') renderResult(item);
   return item;
@@ -222,13 +278,36 @@ function addItem(file, restore) {
 // need this, so it lives in one place.
 function renderResult(item) {
   const card = item.cardEl;
-  const savedPct = (1 - item.compressedSize / item.originalSize) * 100;
-  card.querySelector('.result').innerHTML =
-    `\u2192 ${fmtBytes(item.compressedSize)} <span class="save ${savedPct < 20 ? 'low' : ''}">(-${savedPct.toFixed(0)}%)</span>`;
+  const list = card.querySelector('.outputs');
+  list.innerHTML = '';
+
+  // One output is the ordinary case, so it reads like a single result line;
+  // several are listed with the format in front of each.
+  const many = item.outputs.size > 1;
+  card.querySelector('.result').innerHTML = many
+    ? `<span class="save">${item.outputs.size} formats</span>`
+    : '';
+
+  for (const [format, out] of item.outputs) {
+    const savedPct = (1 - out.size / item.originalSize) * 100;
+    const li = document.createElement('li');
+    li.innerHTML =
+      `<span class="fmt">${FORMATS[format].label}</span>` +
+      `<span>${fmtBytes(out.size)}</span>` +
+      `<span class="save ${savedPct < 20 ? 'low' : ''}">(${savedPct >= 0 ? '-' : '+'}${Math.abs(savedPct).toFixed(0)}%)</span>`;
+    const dl = document.createElement('button');
+    dl.type = 'button';
+    dl.className = 'icon-btn dl';
+    dl.title = `Download ${FORMATS[format].label}`;
+    dl.textContent = '\u2b07';
+    dl.addEventListener('click', () => downloadOutput(item, format));
+    li.appendChild(dl);
+    list.appendChild(li);
+  }
+
   const statusEl = card.querySelector('.status');
   statusEl.textContent = 'Done';
   statusEl.className = 'status done';
-  card.querySelector('.dl').disabled = false;
 }
 
 function escapeHtml(s) {
@@ -241,9 +320,8 @@ function snapshotOf(item) {
   return {
     file: item.file,
     status: item.status,
-    compressedBlob: item.compressedBlob,
-    compressedSize: item.compressedSize,
-    compressedQuality: item.compressedQuality
+    outputs: new Map(item.outputs),
+    producedKey: item.producedKey
   };
 }
 
@@ -267,9 +345,8 @@ function offerUndo(snapshots, label) {
     hideUndo();
     snapshots.forEach(sn => addItem(sn.file, {
       status: sn.status,
-      compressedBlob: sn.compressedBlob,
-      compressedSize: sn.compressedSize,
-      compressedQuality: sn.compressedQuality
+      outputs: new Map(sn.outputs),
+      producedKey: sn.producedKey
     }));
     updateButtons();
     updateEmptyState();
@@ -319,8 +396,7 @@ function updateEmptyState() {
 // quality the slider no longer shows. This is what makes changing the quality
 // and pressing the button actually re-run, instead of silently doing nothing.
 function itemsNeedingWork() {
-  const quality = parseInt(qualitySlider.value, 10);
-  return items.filter(i => i.status !== 'done' || i.compressedQuality !== quality);
+  return items.filter(i => i.status !== 'done' || i.producedKey !== workKey(i));
 }
 
 function updateButtons() {
@@ -350,13 +426,49 @@ function updateSummary() {
   const done = items.filter(i => i.status === 'done');
   if (done.length === 0) { summary.style.display = 'none'; return; }
   summary.style.display = 'flex';
+
   const origTotal = done.reduce((s, i) => s + i.originalSize, 0);
-  const compTotal = done.reduce((s, i) => s + i.compressedSize, 0);
+  // Every byte produced, not the best one per image: asking for three formats
+  // really does write three files, and the total should say so.
+  const outTotal = done.reduce((s, i) => s + [...i.outputs.values()].reduce((a, o) => a + o.size, 0), 0);
+
+  const formatsUsed = new Set(done.flatMap(i => [...i.outputs.keys()]));
+  const many = formatsUsed.size > 1;
+
+  // Asking for three formats writes three files, so the total is the honest
+  // number for "how many bytes did this produce". But calling that figure
+  // "Saved" reads as a failure when it is simply three copies, so with several
+  // formats the tiles switch to what was written and what the best format per
+  // image would save — the number someone actually acts on.
+  const bestTotal = done.reduce((s, i) => s + Math.min(...[...i.outputs.values()].map(o => o.size)), 0);
+  const shownTotal = many ? bestTotal : outTotal;
+  const savedPct = origTotal > 0 ? ((1 - shownTotal / origTotal) * 100) : 0;
+
+  document.getElementById('labelCompressed').textContent = many ? 'Written' : 'Compressed Size';
+  document.getElementById('labelSaved').textContent = many ? 'Best per image' : 'Saved';
   statCount.textContent = done.length;
   statOriginal.textContent = fmtBytes(origTotal);
-  statCompressed.textContent = fmtBytes(compTotal);
-  const savedPct = origTotal > 0 ? ((1 - compTotal / origTotal) * 100) : 0;
+  statCompressed.textContent = fmtBytes(outTotal);
   statSaved.textContent = savedPct.toFixed(1) + '%';
+  statSaved.classList.toggle('good', savedPct >= 0);
+
+  renderBreakdown(done);
+}
+
+// With one format the tiles say everything; with several, the totals above are
+// a sum across formats, so each one's own total is spelled out underneath.
+function renderBreakdown(done) {
+  const el = document.getElementById('breakdown');
+  const perFormat = new Map();
+  for (const item of done) {
+    for (const [format, out] of item.outputs) {
+      perFormat.set(format, (perFormat.get(format) || 0) + out.size);
+    }
+  }
+  if (perFormat.size <= 1) { el.hidden = true; el.innerHTML = ''; return; }
+  el.innerHTML = [...perFormat].map(([f, bytes]) =>
+    `${FORMATS[f].label} <b>${fmtBytes(bytes)}</b>`).join(' \u00b7 ');
+  el.hidden = false;
 }
 
 function loadImage(file) {
@@ -373,7 +485,15 @@ async function compressJpeg(imageData, quality) {
   return new Blob([arrayBuffer], { type: 'image/jpeg' });
 }
 
-async function compressPng(imageData, canvasWidth, canvasHeight, quality, originalFile) {
+// Dynamically imported so its WASM is only fetched when someone picks WebP.
+let webpEncoder = null;
+async function compressWebp(imageData, quality) {
+  if (!webpEncoder) webpEncoder = (await import('@jsquash/webp')).encode;
+  const arrayBuffer = await webpEncoder(imageData, { quality: Math.min(100, Math.max(1, quality)) });
+  return new Blob([arrayBuffer], { type: 'image/webp' });
+}
+
+async function compressPng(imageData, canvasWidth, canvasHeight, quality, pngBytes) {
   try {
     const uint8Array = new Uint8Array(imageData.data.buffer);
     const image = new ImagequantImage(uint8Array, canvasWidth, canvasHeight, 0);
@@ -390,13 +510,14 @@ async function compressPng(imageData, canvasWidth, canvasHeight, quality, origin
     // "QUALITY_TOO_LOW" or palette-conversion errors) — fall back to a
     // lossless oxipng-only pass on the original bytes instead of failing.
     console.warn('PNG quantization failed, falling back to lossless-only compression:', err);
-    const originalBuffer = await originalFile.arrayBuffer();
-    const optimised = await optimisePng(originalBuffer, { level: oxipngLevel(quality) });
+    // pngBytes comes from the canvas, so this path works whatever the source
+    // format was — it is reached when converting a JPEG to PNG too.
+    const optimised = await optimisePng(await pngBytes(), { level: oxipngLevel(quality) });
     return new Blob([optimised], { type: 'image/png' });
   }
 }
 
-async function compressOne(item, quality) {
+async function compressOne(item, quality, formats, key) {
   const card = item.cardEl;
   const statusEl = card.querySelector('.status');
   statusEl.textContent = 'Processing';
@@ -404,8 +525,9 @@ async function compressOne(item, quality) {
   // Clear the previous run's figures so a re-compress does not show a stale
   // result while the new one is still being produced.
   card.querySelector('.result').innerHTML = '';
-  card.querySelector('.dl').disabled = true;
+  card.querySelector('.outputs').innerHTML = '';
   item.status = 'pending';
+  item.outputs = new Map();
 
   try {
     const img = await loadImage(item.file);
@@ -429,20 +551,28 @@ async function compressOne(item, quality) {
     ctx.drawImage(img, 0, 0);
     const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
 
-    let blob = item.file.type === 'image/jpeg'
-      ? await compressJpeg(imageData, quality)
-      : await compressPng(imageData, canvas.width, canvas.height, quality, item.file);
+    // Decoding is the expensive part, so it happens once and every requested
+    // format is encoded from the same pixels.
+    const pngBytes = () => new Promise((resolve, reject) => {
+      canvas.toBlob(b => b ? resolve(b.arrayBuffer()) : reject(new Error('Could not read the image back')), 'image/png');
+    });
 
-    // Fallback: if the "compressed" result is somehow larger, keep original
-    if (blob.size >= item.originalSize) {
-      blob = item.file;
+    const sourceFormat = item.file.type === 'image/jpeg' ? 'jpeg' : 'png';
+    for (const format of formats) {
+      let blob;
+      if (format === 'jpeg') blob = await compressJpeg(imageData, quality);
+      else if (format === 'webp') blob = await compressWebp(imageData, quality);
+      else blob = await compressPng(imageData, canvas.width, canvas.height, quality, pngBytes);
+
+      // Keeping the original only makes sense when it is already this format;
+      // substituting it for a conversion would hand back the wrong file type.
+      if (format === sourceFormat && blob.size >= item.originalSize) blob = item.file;
+
+      item.outputs.set(format, { blob, size: blob.size });
     }
 
-    item.compressedBlob = blob;
-    item.compressedSize = blob.size;
-    item.compressedQuality = quality;
+    item.producedKey = key;
     item.status = 'done';
-
     renderResult(item);
   } catch (err) {
     console.error(err);
@@ -475,7 +605,8 @@ compressBtn.addEventListener('click', async () => {
   async function worker() {
     while (idx < pending.length) {
       const myIdx = idx++;
-      await compressOne(pending[myIdx], quality);
+      const target = pending[myIdx];
+      await compressOne(target, quality, targetFormats(target), workKey(target));
       completed++;
       progressBar.style.width = (completed / pending.length * 100) + '%';
       updateSummary();
@@ -510,12 +641,19 @@ compressBtn.addEventListener('click', async () => {
   setTimeout(() => { progressWrap.style.display = 'none'; }, 500);
 });
 
-function downloadItem(id) {
-  const item = items.find(i => i.id === id);
-  if (!item || !item.compressedBlob) return;
+// Replaces the source file's extension so a converted file is not called .png
+// when it holds WebP bytes.
+function outputName(item, format) {
+  const base = item.file.name.replace(/\.[^.]+$/, '');
+  return `${base}.${FORMATS[format].ext}`;
+}
+
+function downloadOutput(item, format) {
+  const out = item.outputs.get(format);
+  if (!out) return;
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(item.compressedBlob);
-  a.download = item.file.name;
+  a.href = URL.createObjectURL(out.blob);
+  a.download = outputName(item, format);
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -528,8 +666,16 @@ downloadAllBtn.addEventListener('click', async () => {
   downloadAllBtn.textContent = 'Zipping...';
 
   const zip = new JSZip();
+  const formatsUsed = new Set(done.flatMap(i => [...i.outputs.keys()]));
   done.forEach(item => {
-    zip.file(item.file.name, item.compressedBlob);
+    for (const [format, out] of item.outputs) {
+      // One folder per format once there is more than one, so same-named
+      // files from different formats do not land on top of each other.
+      const path = formatsUsed.size > 1
+        ? `${FORMATS[format].ext}/${outputName(item, format)}`
+        : outputName(item, format);
+      zip.file(path, out.blob);
+    }
   });
   const content = await zip.generateAsync({ type: 'blob' });
   const a = document.createElement('a');

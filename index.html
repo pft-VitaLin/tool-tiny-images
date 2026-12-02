@@ -35,9 +35,11 @@
   <div class="summary" id="summary" style="display:none;">
     <div class="stat"><div class="label">Images</div><div class="value" id="statCount">0</div></div>
     <div class="stat"><div class="label">Original Size</div><div class="value" id="statOriginal">0 KB</div></div>
-    <div class="stat"><div class="label">Compressed Size</div><div class="value" id="statCompressed">0 KB</div></div>
-    <div class="stat"><div class="label">Saved</div><div class="value good" id="statSaved">0%</div></div>
+    <div class="stat"><div class="label" id="labelCompressed">Compressed Size</div><div class="value" id="statCompressed">0 KB</div></div>
+    <div class="stat"><div class="label" id="labelSaved">Saved</div><div class="value good" id="statSaved">0%</div></div>
   </div>
+
+  <p class="breakdown" id="breakdown" hidden></p>
 
   <div class="panel">
     <div class="controls">
@@ -46,6 +48,21 @@
         <input type="range" id="qualitySlider" min="1" max="100" value="70">
         <div class="estimate">Lower values compress more and shrink file size; <b>60–75</b> is recommended, typically reducing size by 50–70%.</div>
       </div>
+      <div class="control-group convert-group">
+        <label class="switch">
+          <input type="checkbox" id="convertToggle">
+          <span>Convert to other formats</span>
+        </label>
+        <div class="formats" id="formats" hidden>
+          <button type="button" class="chip" data-format="jpeg" aria-pressed="false">JPEG</button>
+          <button type="button" class="chip" data-format="png" aria-pressed="false">PNG</button>
+          <button type="button" class="chip" data-format="webp" aria-pressed="false">WebP</button>
+          <span class="chip-sep" aria-hidden="true"></span>
+          <button type="button" class="chip chip-all" id="selectAllFormats">Select all</button>
+        </div>
+        <div class="estimate" id="convertHint" hidden>Each image is written out in every format you pick.</div>
+      </div>
+
       <div class="actions-row" style="margin-top:0;">
         <button class="btn btn-primary" id="compressBtn" disabled>Compress</button>
         <button class="btn btn-ghost" id="downloadAllBtn" disabled>Download All (ZIP)</button>
