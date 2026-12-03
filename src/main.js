@@ -32,6 +32,8 @@ const FORMATS = {
   jpeg: { label: 'JPEG', ext: 'jpg', mime: 'image/jpeg' },
   png:  { label: 'PNG',  ext: 'png', mime: 'image/png' },
   webp: { label: 'WebP', ext: 'webp', mime: 'image/webp' },
+  avif: { label: 'AVIF', ext: 'avif', mime: 'image/avif' },
+  jxl:  { label: 'JXL',  ext: 'jxl',  mime: 'image/jxl' },
 };
 const convertToggle = document.getElementById('convertToggle');
 const formatsEl = document.getElementById('formats');
@@ -485,12 +487,36 @@ async function compressJpeg(imageData, quality) {
   return new Blob([arrayBuffer], { type: 'image/jpeg' });
 }
 
-// Dynamically imported so its WASM is only fetched when someone picks WebP.
-let webpEncoder = null;
+// These encoders are fetched on first use rather than bundled: WebP's WASM is
+// 275 KB, JXL's 1.3 MB and AVIF's 3.3 MB, and the page already costs ~450 KB
+// before anyone picks a format.
+const encoders = new Map();
+async function loadEncoder(format, load) {
+  if (!encoders.has(format)) encoders.set(format, load().then(m => m.encode ?? m.default));
+  return encoders.get(format);
+}
+
 async function compressWebp(imageData, quality) {
-  if (!webpEncoder) webpEncoder = (await import('@jsquash/webp')).encode;
-  const arrayBuffer = await webpEncoder(imageData, { quality: Math.min(100, Math.max(1, quality)) });
-  return new Blob([arrayBuffer], { type: 'image/webp' });
+  const encode = await loadEncoder('webp', () => import('@jsquash/webp'));
+  return new Blob([await encode(imageData, { quality: clampQuality(quality) })], { type: 'image/webp' });
+}
+
+async function compressAvif(imageData, quality) {
+  const encode = await loadEncoder('avif', () => import('@jsquash/avif'));
+  // speed is AVIF's encoder effort, 0 slowest to 10 fastest. Measured on a
+  // 1600x1200 photo: speed 8 gave 224 KB in 0.4s, speed 6 gave 184 KB in 1.0s,
+  // speed 4 gave 168 KB in 14.4s. 6 is the one worth the wait, and it is the
+  // library's default; 8 was costing 18% of the size AVIF is picked for.
+  return new Blob([await encode(imageData, { quality: clampQuality(quality), speed: 6 })], { type: 'image/avif' });
+}
+
+async function compressJxl(imageData, quality) {
+  const encode = await loadEncoder('jxl', () => import('@jsquash/jxl'));
+  return new Blob([await encode(imageData, { quality: clampQuality(quality) })], { type: 'image/jxl' });
+}
+
+function clampQuality(q) {
+  return Math.min(100, Math.max(1, q));
 }
 
 async function compressPng(imageData, canvasWidth, canvasHeight, quality, pngBytes) {
@@ -558,10 +584,18 @@ async function compressOne(item, quality, formats, key) {
     });
 
     const sourceFormat = item.file.type === 'image/jpeg' ? 'jpeg' : 'png';
-    for (const format of formats) {
+    for (const [n, format] of formats.entries()) {
+      // One image in five formats can run for tens of seconds, and the
+      // progress bar only moves between images, so the card says which format
+      // is being written rather than sitting on "Processing".
+      statusEl.textContent = formats.length > 1
+        ? `${FORMATS[format].label} ${n + 1}/${formats.length}`
+        : 'Processing';
       let blob;
       if (format === 'jpeg') blob = await compressJpeg(imageData, quality);
       else if (format === 'webp') blob = await compressWebp(imageData, quality);
+      else if (format === 'avif') blob = await compressAvif(imageData, quality);
+      else if (format === 'jxl') blob = await compressJxl(imageData, quality);
       else blob = await compressPng(imageData, canvas.width, canvas.height, quality, pngBytes);
 
       // Keeping the original only makes sense when it is already this format;
