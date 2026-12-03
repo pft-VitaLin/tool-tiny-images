@@ -40,11 +40,27 @@ const formatsEl = document.getElementById('formats');
 const convertHint = document.getElementById('convertHint');
 const selectedFormats = new Set();
 
+// What the tool accepts in, and which format each one defaults to on the way
+// out. BMP and GIF have no encoder here — they decode via the browser and come
+// back out as PNG, which is lossless and far smaller than either. Chromium and
+// Firefox do not decode TIFF at all, so it is deliberately absent.
+const SOURCE_TYPES = {
+  'image/jpeg': 'jpeg',
+  'image/png': 'png',
+  'image/bmp': 'png',
+  'image/gif': 'png',
+};
+const ACCEPTED_TYPES = Object.keys(SOURCE_TYPES);
+
+function sourceFormat(file) {
+  return SOURCE_TYPES[file.type] ?? 'png';
+}
+
 // With conversion off the output keeps the source's format, which is what the
 // tool did before this existed.
 function targetFormats(item) {
   if (!convertToggle.checked || selectedFormats.size === 0) {
-    return [item.file.type === 'image/jpeg' ? 'jpeg' : 'png'];
+    return [sourceFormat(item.file)];
   }
   return Object.keys(FORMATS).filter(f => selectedFormats.has(f));
 }
@@ -179,11 +195,17 @@ function clearSkipped() {
   skippedEl.textContent = '';
 }
 
-function reportSkipped({ wrongType, tooBig, unreadable }) {
+function reportSkipped({ wrongType, tooBig, unreadable, animated }) {
   if (!skippedEl) return;
   const lines = [];
+  // A GIF decodes to a single still here, so an animation silently loses every
+  // frame but the first. Say so rather than letting the user find out later.
+  if (animated.length) {
+    lines.push(`${animated.length} GIF${animated.length === 1 ? '' : 's'} added — only the first frame is kept; animation is not preserved.` +
+      `<br><span class="files">${escapeHtml(animated.map(f => f.name).join(', '))}</span>`);
+  }
   if (wrongType.length) {
-    lines.push(`${wrongType.length} file${wrongType.length === 1 ? '' : 's'} skipped — only JPG and PNG are supported.` +
+    lines.push(`${wrongType.length} file${wrongType.length === 1 ? '' : 's'} skipped — only JPG, PNG, BMP and GIF are supported.` +
       `<br><span class="files">${escapeHtml(wrongType.map(f => f.name).join(', '))}</span>`);
   }
   if (tooBig.length) {
@@ -205,8 +227,8 @@ function reportSkipped({ wrongType, tooBig, unreadable }) {
 
 async function handleFiles(fileList) {
   const all = Array.from(fileList);
-  const wrongType = all.filter(f => !/^image\/(jpeg|png)$/.test(f.type));
-  const candidates = all.filter(f => /^image\/(jpeg|png)$/.test(f.type));
+  const wrongType = all.filter(f => !ACCEPTED_TYPES.includes(f.type));
+  const candidates = all.filter(f => ACCEPTED_TYPES.includes(f.type));
 
   const sizes = await Promise.all(candidates.map(probeSize));
   const tooBig = [];
@@ -224,7 +246,7 @@ async function handleFiles(fileList) {
 
   // Silently dropping files left users counting thumbnails to work out what
   // happened, so say which ones were ignored and why.
-  reportSkipped({ wrongType, tooBig, unreadable });
+  reportSkipped({ wrongType, tooBig, unreadable, animated: accepted.filter(f => f.type === 'image/gif') });
   if (!accepted.length) return;
   accepted.forEach(addItem);
   updateButtons();
@@ -296,7 +318,9 @@ function renderResult(item) {
     li.innerHTML =
       `<span class="fmt">${FORMATS[format].label}</span>` +
       `<span>${fmtBytes(out.size)}</span>` +
-      `<span class="save ${savedPct < 20 ? 'low' : ''}">(${savedPct >= 0 ? '-' : '+'}${Math.abs(savedPct).toFixed(0)}%)</span>`;
+      // Rounding a 99.5% saving up to "-100%" claims the file vanished, which a
+      // 3 MB BMP down to 14 KB can now trigger. Round savings down instead.
+      `<span class="save ${savedPct < 20 ? 'low' : ''}">(${savedPct >= 0 ? '-' : '+'}${savedPct >= 0 ? Math.floor(savedPct) : Math.abs(savedPct).toFixed(0)}%)</span>`;
     const dl = document.createElement('button');
     dl.type = 'button';
     dl.className = 'icon-btn dl';
@@ -583,7 +607,6 @@ async function compressOne(item, quality, formats, key) {
       canvas.toBlob(b => b ? resolve(b.arrayBuffer()) : reject(new Error('Could not read the image back')), 'image/png');
     });
 
-    const sourceFormat = item.file.type === 'image/jpeg' ? 'jpeg' : 'png';
     for (const [n, format] of formats.entries()) {
       // One image in five formats can run for tens of seconds, and the
       // progress bar only moves between images, so the card says which format
@@ -598,9 +621,12 @@ async function compressOne(item, quality, formats, key) {
       else if (format === 'jxl') blob = await compressJxl(imageData, quality);
       else blob = await compressPng(imageData, canvas.width, canvas.height, quality, pngBytes);
 
-      // Keeping the original only makes sense when it is already this format;
-      // substituting it for a conversion would hand back the wrong file type.
-      if (format === sourceFormat && blob.size >= item.originalSize) blob = item.file;
+      // Keeping the original only makes sense when it IS already this format.
+      // The default output format is not that test: a BMP defaults to PNG, and swapping it
+      // in would hand back a .png file holding BMP bytes. Compare the real type.
+      if (FORMATS[format].mime === item.file.type && blob.size >= item.originalSize) {
+        blob = item.file;
+      }
 
       item.outputs.set(format, { blob, size: blob.size });
     }
@@ -656,7 +682,7 @@ compressBtn.addEventListener('click', async () => {
   if (done.length > 0) {
     const formats = {};
     for (const i of done) {
-      const fmt = i.file.type === 'image/jpeg' ? 'jpeg' : 'png';
+      const fmt = (i.file.type.split('/')[1] || 'other');
       formats[fmt] = (formats[fmt] || 0) + 1;
     }
     track('compress_complete', {
