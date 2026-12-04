@@ -41,19 +41,38 @@ const convertHint = document.getElementById('convertHint');
 const selectedFormats = new Set();
 
 // What the tool accepts in, and which format each one defaults to on the way
-// out. BMP and GIF have no encoder here — they decode via the browser and come
-// back out as PNG, which is lossless and far smaller than either. Chromium and
-// Firefox do not decode TIFF at all, so it is deliberately absent.
+// out. Decoding is the browser's job, so the list is what browsers decode, not
+// what there is an encoder for: BMP and GIF have no encoder here and come back
+// out as PNG, which is lossless and far smaller than either. TIFF is absent
+// because Chromium and Firefox do not decode it at all (only Safari does).
 const SOURCE_TYPES = {
   'image/jpeg': 'jpeg',
   'image/png': 'png',
   'image/bmp': 'png',
   'image/gif': 'png',
+  'image/webp': 'webp',
+  'image/avif': 'avif',
+  'image/jxl': 'jxl',
 };
 const ACCEPTED_TYPES = Object.keys(SOURCE_TYPES);
 
+// The OS decides what `File.type` says, and for a newer format it often says
+// nothing at all — picking a .jxl on macOS hands back an empty string. Falling
+// back to the extension is what keeps those files from being rejected as
+// "unsupported" when the browser can decode them perfectly well.
+const EXT_TYPES = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', bmp: 'image/bmp',
+  gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', jxl: 'image/jxl',
+};
+
+function typeOf(file) {
+  if (SOURCE_TYPES[file.type]) return file.type;
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  return EXT_TYPES[ext] ?? file.type;
+}
+
 function sourceFormat(file) {
-  return SOURCE_TYPES[file.type] ?? 'png';
+  return SOURCE_TYPES[typeOf(file)] ?? 'png';
 }
 
 // With conversion off the output keeps the source's format, which is what the
@@ -205,7 +224,7 @@ function reportSkipped({ wrongType, tooBig, unreadable, animated }) {
       `<br><span class="files">${escapeHtml(animated.map(f => f.name).join(', '))}</span>`);
   }
   if (wrongType.length) {
-    lines.push(`${wrongType.length} file${wrongType.length === 1 ? '' : 's'} skipped — only JPG, PNG, BMP and GIF are supported.` +
+    lines.push(`${wrongType.length} file${wrongType.length === 1 ? '' : 's'} skipped — only JPG, PNG, BMP, GIF, WebP, AVIF and JXL are supported.` +
       `<br><span class="files">${escapeHtml(wrongType.map(f => f.name).join(', '))}</span>`);
   }
   if (tooBig.length) {
@@ -227,8 +246,8 @@ function reportSkipped({ wrongType, tooBig, unreadable, animated }) {
 
 async function handleFiles(fileList) {
   const all = Array.from(fileList);
-  const wrongType = all.filter(f => !ACCEPTED_TYPES.includes(f.type));
-  const candidates = all.filter(f => ACCEPTED_TYPES.includes(f.type));
+  const wrongType = all.filter(f => !ACCEPTED_TYPES.includes(typeOf(f)));
+  const candidates = all.filter(f => ACCEPTED_TYPES.includes(typeOf(f)));
 
   const sizes = await Promise.all(candidates.map(probeSize));
   const tooBig = [];
@@ -246,7 +265,7 @@ async function handleFiles(fileList) {
 
   // Silently dropping files left users counting thumbnails to work out what
   // happened, so say which ones were ignored and why.
-  reportSkipped({ wrongType, tooBig, unreadable, animated: accepted.filter(f => f.type === 'image/gif') });
+  reportSkipped({ wrongType, tooBig, unreadable, animated: accepted.filter(f => typeOf(f) === 'image/gif') });
   if (!accepted.length) return;
   accepted.forEach(addItem);
   updateButtons();
@@ -624,7 +643,7 @@ async function compressOne(item, quality, formats, key) {
       // Keeping the original only makes sense when it IS already this format.
       // The default output format is not that test: a BMP defaults to PNG, and swapping it
       // in would hand back a .png file holding BMP bytes. Compare the real type.
-      if (FORMATS[format].mime === item.file.type && blob.size >= item.originalSize) {
+      if (FORMATS[format].mime === typeOf(item.file) && blob.size >= item.originalSize) {
         blob = item.file;
       }
 
@@ -682,7 +701,7 @@ compressBtn.addEventListener('click', async () => {
   if (done.length > 0) {
     const formats = {};
     for (const i of done) {
-      const fmt = (i.file.type.split('/')[1] || 'other');
+      const fmt = (typeOf(i.file).split('/')[1] || 'other');
       formats[fmt] = (formats[fmt] || 0) + 1;
     }
     track('compress_complete', {

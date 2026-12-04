@@ -25,7 +25,7 @@
     </div>
     <div class="header-text">
       <h1>Batch Image Compressor</h1>
-      <p>Supports JPG / PNG / BMP / GIF. Any number of images, up to 100 megapixels each. Everything runs in your browser — nothing is uploaded to any server.</p>
+      <p>Supports JPG / PNG / BMP / GIF / WebP / AVIF / JXL. Any number of images, up to 100 megapixels each. Everything runs in your browser — nothing is uploaded to any server.</p>
     </div>
     <button type="button" id="themeToggle" class="theme-toggle" aria-label="Switch theme" title="Switch theme">
       <svg class="icon-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -43,8 +43,8 @@
          aria-label="Add images: drag them here, or activate to choose files">
       <img class="icon" src="/dropzone-icon.svg" alt="" width="60" height="60">
       <div class="title">Drag images here, or click to choose files</div>
-      <div class="hint">Supports .jpg / .png / .bmp / .gif — select multiple files at once</div>
-      <input type="file" id="fileInput" accept="image/jpeg,image/png,image/bmp,image/gif" multiple>
+      <div class="hint">Supports .jpg / .png / .bmp / .gif / .webp / .avif / .jxl — select multiple files at once</div>
+      <input type="file" id="fileInput" accept="image/jpeg,image/png,image/bmp,image/gif,image/webp,image/avif,.jxl" multiple>
     </div>
     <p id="skipped" class="notice" role="status" aria-live="polite"></p>
   </div>
